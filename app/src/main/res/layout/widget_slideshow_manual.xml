@@ -28,4 +28,20 @@
         android:text="@string/no_photos_found"
         android:textColor="#FFFFFFFF"
         android:textSize="13sp" />
+
+    <!-- Review request, shown ten days after installing from Google Play until it's answered. -->
+    <TextView
+        android:id="@+id/review"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginBottom="8dp"
+        android:background="@drawable/empty_bg"
+        android:paddingHorizontal="12dp"
+        android:paddingVertical="6dp"
+        android:gravity="center"
+        android:text="@string/review_banner"
+        android:textColor="#FFFFFFFF"
+        android:textSize="12sp"
+        android:visibility="gone" />
 </FrameLayout>

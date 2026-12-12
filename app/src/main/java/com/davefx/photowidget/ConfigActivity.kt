@@ -93,6 +93,9 @@ class ConfigActivity : ComponentActivity() {
         // If the user leaves without saving, the launcher discards the newly placed widget.
         setResult(RESULT_CANCELED, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
 
+        // Tap on a widget's review banner: it goes away from that widget for good.
+        ReviewPrompt.tappedWidget(intent)?.let { ReviewPrompt.bannerTapped(this, it) }
+
         if (widgetId != AppWidgetManager.INVALID_APPWIDGET_ID) showConfigScreen()
         else if (savedInstanceState == null) redrawAll()
     }
@@ -114,7 +117,38 @@ class ConfigActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         // App screen: rebuilt on return so newly added widgets show up.
-        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) showLauncherScreen()
+        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+            showLauncherScreen()
+            if (!reviewAsked && ReviewPrompt.shouldShow(this)) askForReview()
+        }
+    }
+
+    /** Only once per opening, even if the user comes back from another screen. */
+    private var reviewAsked = false
+
+    /** Ten days in (see [ReviewPrompt]): from the banner on the widget, or simply on opening the app. */
+    private fun askForReview() {
+        reviewAsked = true
+        AlertDialog.Builder(this)
+            .setTitle(R.string.review_title)
+            .setMessage(R.string.review_text)
+            .setPositiveButton(R.string.review_rate) { _, _ ->
+                ReviewPrompt.done(this)
+                try {
+                    startActivity(ReviewPrompt.storeIntent(this))
+                } catch (_: android.content.ActivityNotFoundException) {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(getString(R.string.play_url))))
+                    } catch (_: android.content.ActivityNotFoundException) {
+                    }
+                }
+                redrawAll()
+            }
+            .setNeutralButton(R.string.review_later) { _, _ -> ReviewPrompt.later(this); redrawAll() }
+            .setNegativeButton(R.string.review_never) { _, _ -> ReviewPrompt.done(this); redrawAll() }
+            // Back or a tap outside counts as "later": asking again on every opening would be a pain.
+            .setOnCancelListener { ReviewPrompt.later(this); redrawAll() }
+            .show()
     }
 
     // ---------- Start screen (app icon) ----------
@@ -441,6 +475,15 @@ class ConfigActivity : ComponentActivity() {
         val BORDERS = intArrayOf(0, 2, 4, 8)
         val BORDER_COLORS = intArrayOf(
             0xFFFFFFFF.toInt(), 0xFF000000.toInt(), 0xFF9E9E9E.toInt(), 0xFFF5ECD7.toInt(),
+        )
+
+        /** Tap on the review banner of the widget: the app opens with the question. */
+        fun reviewIntent(ctx: Context, id: Int): PendingIntent = PendingIntent.getActivity(
+            ctx, id,
+            Intent(ctx, ConfigActivity::class.java)
+                .setData(ReviewPrompt.bannerUri(id))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
 
         fun pendingIntent(ctx: Context, id: Int): PendingIntent = PendingIntent.getActivity(

@@ -16,8 +16,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * State machine for photo changes. The widget is not placed, so AppWidgetManager calls have no
- * effect: only what it decides and what it saves are checked.
+ * State machine for photo changes: what it decides and what it saves. Updates don't reach
+ * AppWidgetManager but are recorded instead: since Android 15 a full update converts the adapter
+ * right away, in our process, which would rebuild the index in the middle of the test.
  */
 @RunWith(AndroidJUnit4::class)
 class WidgetUpdaterTest {
@@ -25,7 +26,17 @@ class WidgetUpdaterTest {
     private val hourly = WidgetConfig(photos = photos, intervalSeconds = 3600)
     private val old = System.currentTimeMillis() - 10 * 3600_000L
 
+    /** Widget IDs of the full updates (and, since Android 15, data-changed calls) requested. */
+    private val pushes = ArrayList<Int>()
+
     @Before fun setUp() {
+        WidgetUpdater.system = object : WidgetUpdater.WidgetSystem {
+            override fun update(ctx: android.content.Context, id: Int, views: android.widget.RemoteViews) { pushes += id }
+            override fun dataChanged(ctx: android.content.Context, id: Int) { pushes += id }
+        }
+        // Since Android 15 several decisions depend on the screen being on: start with it on.
+        shell("input keyevent KEYCODE_WAKEUP")
+        shell("wm dismiss-keyguard")
         Scheduler.cancel(ctx, ID)
         TestUtil.snapshotAlarms()
         Store.save(ctx, ID, hourly)
@@ -33,6 +44,7 @@ class WidgetUpdaterTest {
     }
 
     @After fun clean() {
+        WidgetUpdater.system = WidgetUpdater.RealSystem
         Scheduler.cancel(ctx, ID)
         Store.delete(ctx, ID)
     }
@@ -61,6 +73,24 @@ class WidgetUpdaterTest {
         WidgetUpdater.handle(ctx, ID, Trigger.ALARM)
         assertEquals(0, state().position)
         assertEquals(0L, state().indexTime)
+    }
+
+    @Test fun fullCycleWithTheScreenOffWaitsOnAndroid15() {
+        // The reshuffle would make the system decode the new window right away: not with the screen off.
+        assumeTrue(PhotoWindow.enabled)
+        Store.saveState(ctx, ID, state().copy(position = 2))
+        val pm = ctx.getSystemService(PowerManager::class.java)
+        shell("input keyevent KEYCODE_SLEEP")
+        try {
+            for (i in 0 until 20) { if (!pm.isInteractive) break; Thread.sleep(250) }
+            assumeFalse("could not turn the screen off", pm.isInteractive)
+            WidgetUpdater.handle(ctx, ID, Trigger.ALARM)
+            assertEquals(2, state().position)
+            assertEquals(emptyList<Int>(), pushes)
+        } finally {
+            shell("input keyevent KEYCODE_WAKEUP")
+            shell("wm dismiss-keyguard")
+        }
     }
 
     @Test fun singlePhotoCancelsAlarmAndDoesNothing() {
@@ -108,6 +138,7 @@ class WidgetUpdaterTest {
         WidgetUpdater.handle(ctx, ID, Trigger.TAP)
         assertEquals(k, state().position)
         assertEquals(k, state().windowStart)
+        assertEquals("the new window needs a full update", listOf(ID), pushes)
     }
 
     @Test fun slideshowAlarmAdvancesWindowAndWraps() {
@@ -154,16 +185,28 @@ class WidgetUpdaterTest {
     @Test fun slideshowAlarmWithEverythingInWindowDoesNothing() {
         windowed(size = 2)
         Store.save(ctx, ID, hourly.copy(intervalSeconds = 30))
-        Store.saveState(ctx, ID, state().copy(indexSize = 2))
+        // Saving the config marks the index stale: make it fresh, or the alarm (rightly) reshuffles it.
+        Store.saveState(ctx, ID, state().copy(indexSize = 2, indexTime = System.currentTimeMillis()))
         val before = state()
         WidgetUpdater.handle(ctx, ID, Trigger.ALARM)
         assertEquals(before, state())
+        assertEquals("nothing to load", emptyList<Int>(), pushes)
+    }
+
+    @Test fun slideshowAlarmWithEverythingInWindowReshufflesAStaleIndex() {
+        windowed(size = 2)
+        Store.save(ctx, ID, hourly.copy(intervalSeconds = 30))
+        Store.saveState(ctx, ID, state().copy(indexSize = 2, indexTime = 1L))
+        WidgetUpdater.handle(ctx, ID, Trigger.ALARM)
+        assertEquals(0L, state().indexTime)
+        assertEquals(listOf(ID), pushes)
     }
 
     @Test fun configuredResetsState() {
         Store.saveState(ctx, ID, state().copy(position = 2, indexSize = 3))
         WidgetUpdater.handle(ctx, ID, Trigger.CONFIGURED)
         assertEquals(WidgetState(), state())
+        assertEquals(ID, pushes.first())
     }
 
     @Test fun batterySaverPausesAlarmChanges() {

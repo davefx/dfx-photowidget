@@ -105,4 +105,11 @@
     <string name="privacy_url" translatable="false">https://github.com/davefx/dfx-photowidget/blob/main/PRIVACY.es.md</string>
 
     <string name="save">Guardar</string>
+
+    <string name="review_banner">¿Te gusta? Valóralo ★\nSolo te lo pido una vez</string>
+    <string name="review_title">¿Te está gustando DFX Photo Widget?</string>
+    <string name="review_text">Si el widget cumple (enseñar tus fotos sin comerse la batería), una reseña en Google Play ayuda a que otros lo encuentren. Es un minuto.</string>
+    <string name="review_rate">Valorar en Google Play</string>
+    <string name="review_later">Más tarde</string>
+    <string name="review_never">No, gracias</string>
 </resources>

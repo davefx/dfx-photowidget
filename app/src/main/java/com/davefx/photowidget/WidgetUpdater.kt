@@ -24,6 +24,25 @@ object WidgetUpdater {
 
     enum class Trigger { TAP, ALARM, CONFIGURED }
 
+    /** Full updates and data-changed calls to the launcher. */
+    interface WidgetSystem {
+        fun update(ctx: Context, id: Int, views: RemoteViews)
+        fun dataChanged(ctx: Context, id: Int)
+    }
+
+    object RealSystem : WidgetSystem {
+        override fun update(ctx: Context, id: Int, views: RemoteViews) =
+            AppWidgetManager.getInstance(ctx).updateAppWidget(id, views)
+        override fun dataChanged(ctx: Context, id: Int) =
+            AppWidgetManager.getInstance(ctx).notifyAppWidgetViewDataChanged(id, R.id.flipper)
+    }
+
+    /**
+     * Tests swap it for one that records the calls: since Android 15 a full update converts the
+     * adapter right away, in our process, and would rebuild the index in the middle of a test.
+     */
+    @Volatile var system: WidgetSystem = RealSystem
+
     fun handle(ctx: Context, id: Int, trigger: Trigger, shown: Int = -1) {
         val cfg = Store.load(ctx, id)
         // Slideshow alarms with every photo in the window usually do nothing: not logged.
@@ -64,6 +83,7 @@ object WidgetUpdater {
                     step(ctx, id, cfg)
                 }
         }
+        if (trigger != Trigger.CONFIGURED) addBannerIfDue(ctx, id, cfg)
     }
 
     /** Moves to the next position. Almost always it just writes two numbers and makes one system call. */
@@ -177,7 +197,7 @@ object WidgetUpdater {
     /** Asks the launcher (or, since Android 15, the system right away) to fetch the photos again. */
     private fun notifyChanged(ctx: Context, id: Int) {
         try {
-            AppWidgetManager.getInstance(ctx).notifyAppWidgetViewDataChanged(id, R.id.flipper)
+            system.dataChanged(ctx, id)
         } catch (e: Exception) {
             DiagLog.log(ctx, "notifyAppWidgetViewDataChanged failed widget=$id", e)
         }
@@ -185,7 +205,7 @@ object WidgetUpdater {
 
     private fun update(ctx: Context, id: Int, views: RemoteViews) {
         try {
-            AppWidgetManager.getInstance(ctx).updateAppWidget(id, views)
+            system.update(ctx, id, views)
         } catch (e: Exception) {
             DiagLog.log(ctx, "updateAppWidget failed widget=$id", e)
         }
@@ -208,12 +228,30 @@ object WidgetUpdater {
         else -> R.layout.widget_slideshow_300
     }
 
-    @Suppress("DEPRECATION") // setRemoteAdapter(Int, Intent) is the way that works on Android 10-11
     private fun push(ctx: Context, id: Int, cfg: WidgetConfig, extra: RemoteViews.() -> Unit = {}) {
+        val banner = ReviewPrompt.bannerVisible(ctx, id, ReviewPrompt.shouldShow(ctx))
+        update(ctx, id, views(ctx, id, cfg, banner).apply(extra))
+        if (banner) ReviewPrompt.bannerPushed(ctx, id)
+    }
+
+    /**
+     * Ten days in, the review banner goes in with the next full update. Taps and alarms usually
+     * make partial ones, so this forces a single full update per widget, never with the screen off
+     * (since Android 15 a full update decodes the photos right away).
+     */
+    private fun addBannerIfDue(ctx: Context, id: Int, cfg: WidgetConfig) {
+        // Cheapest first: alarms run every few minutes on Android 15+.
+        if (!interactive(ctx) || !ReviewPrompt.bannerPending(ctx, id, show = true) || !ReviewPrompt.shouldShow(ctx)) return
+        DiagLog.log(ctx, "widget=$id review banner")
+        push(ctx, id, cfg)
+    }
+
+    @Suppress("DEPRECATION") // setRemoteAdapter(Int, Intent) is the way that works on Android 10-11
+    fun views(ctx: Context, id: Int, cfg: WidgetConfig, banner: Boolean): RemoteViews {
         val adapter = Intent(ctx, SlideshowService::class.java)
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
             .setData(Uri.parse("dfxphoto://slideshow/$id"))
-        val views = RemoteViews(ctx.packageName, layoutFor(cfg)).apply {
+        return RemoteViews(ctx.packageName, layoutFor(cfg)).apply {
             setRemoteAdapter(R.id.flipper, adapter)
             setEmptyView(R.id.flipper, R.id.empty)
             setOnClickPendingIntent(R.id.root, tapIntent(ctx, id))
@@ -221,9 +259,9 @@ object WidgetUpdater {
             if (!cfg.slideshow) Store.loadState(ctx, id).let { st ->
                 setDisplayedChild(R.id.flipper, (st.position - windowStart(st)).coerceAtLeast(0))
             }
-            extra()
+            setViewVisibility(R.id.review, if (banner) View.VISIBLE else View.GONE)
+            if (banner) setOnClickPendingIntent(R.id.review, ConfigActivity.reviewIntent(ctx, id))
         }
-        update(ctx, id, views)
     }
 
     private inline fun partial(ctx: Context, id: Int, cfg: WidgetConfig, block: RemoteViews.() -> Unit) {

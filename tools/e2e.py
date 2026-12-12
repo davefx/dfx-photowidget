@@ -123,12 +123,24 @@ class Run:
             if pkg != PKG and (d.find_all(desc="^Photo|^Foto|^Image", nodes=nodes)
                                or [x for x in nodes if re.search(r":id/(item_root|thumbnail|icon_thumb)", x.get("resource-id", ""))]):
                 break
-        if "media" in pkg:  # system photo picker (Android 11+ with module, 13+)
+        # System photo picker: the MediaProvider module (Android 11-15) or, since Android 16, its own
+        # package (com.google.android.photopicker), whose confirm button is "Done" without an ID.
+        if "media" in pkg or "photopicker" in pkg:
             items = d.find_all(desc="^Photo|^Foto|^Image", nodes=nodes)
             for it in items[:n]:
                 d.tap_node(it)
                 time.sleep(0.7)
-            d.click(rid="button_add")
+            # The confirm button shows up with an animation once something is selected.
+            for _ in range(10):
+                nodes = d.dump()
+                btn = (d.find_all(rid="button_add", nodes=nodes)
+                       or d.find_all("^(Done|Add|Listo|Hecho|Añadir)$", nodes=nodes))
+                if btn:
+                    d.tap_node(btn[0])
+                    break
+                time.sleep(1)
+            else:
+                raise LookupError("photo picker: confirm button not found")
         else:
             # Fallback: DocumentsUI (ACTION_OPEN_DOCUMENT). On the headless Android 11 emulator it
             # ignores touch, so it is driven by keyboard: one photo per opening.
@@ -256,7 +268,7 @@ class Run:
         time.sleep(2)
         d.click("^(Add a widget|Añadir un widget)")
         time.sleep(2)
-        for label in ("Add automatically", "Add to home screen", "Añadir automáticamente", "Añadir a la pantalla de inicio", "Add", "Añadir"):
+        for label in ("Add automatically", "Add to home screen", "Añadir automáticamente", "Añadir a la pantalla de inicio", "Añadir a pantalla de inicio", "Add", "Añadir"):
             btn = [n for n in d.find_all(f"^{label}$") if n.get("clickable") == "true" and n.get("package") != PKG]
             if btn:
                 d.tap_node(btn[0])
@@ -281,7 +293,13 @@ class Run:
         self.screenshot("configured")
         check("widget draws the photo", n >= 1 and d.widget_bounds() is not None, f"{n} photos requested")
         a = d.alarms()
-        check("30 s slideshow: only a daily non-wakeup alarm", a == [(False, 86_400_000)], str(a))
+        if d.sdk >= 35:
+            # Android 15+ (PhotoWindow): one non-wakeup alarm that loads the next window once the
+            # launcher has shown the current one: window size (2-12 photos) × 30 s, at least 1 min.
+            ok = len(a) == 1 and a[0][0] is False and 60_000 <= a[0][1] <= 12 * 30_000
+            check("30 s slideshow: only the window non-wakeup alarm", ok, str(a))
+        else:
+            check("30 s slideshow: only a daily non-wakeup alarm", a == [(False, 86_400_000)], str(a))
 
     def t_consumption(self):
         d, w = self.d, self.wait
@@ -296,9 +314,16 @@ class Run:
         self.go_home()
         d.key("KEYCODE_SLEEP")
         time.sleep(2)
+        off = d.sh("date +%m-%d' '%H:%M:%S.%3N").strip()
         d.clear_log()
         time.sleep(w)
-        check(f"screen off {w} s: 0 photos prepared", d.requests(self.wid) == 0, f"{d.requests(self.wid)}")
+        n_off = d.requests(self.wid)
+        detail = f"{n_off}"
+        if n_off:  # when, relative to turning the screen off: a race at the edge or real work?
+            times = [l.split()[1] for l in d.adb("logcat", "-d", "-v", "time", "-s", "Slideshow:D").splitlines()
+                     if f"getViewAt widget={self.wid} " in l]
+            detail += f" (screen off at {off.split()[1]}, requests at {', '.join(times)})"
+        check(f"screen off {w} s: 0 photos prepared", n_off == 0, detail)
         self.go_home()
         colors = self.colors_during(45)
         check("slideshow continues back on the home screen", len(colors) >= 2, f"{len(colors)} photos seen")
@@ -354,7 +379,10 @@ class Run:
         self.go_home()
         after = self.wait_change(before)
         n = d.requests(self.wid)
-        check("new photo shown back on the home screen", before != after and n >= 1, f"{before} -> {after}, {n} decoded")
+        # Up to Android 14 the launcher asks for the new photo now. Since Android 15 it is already in
+        # the window loaded with the last full update, so nothing has to be decoded.
+        decoded_ok = n == 0 if d.sdk >= 35 else n >= 1
+        check("new photo shown back on the home screen", before != after and decoded_ok, f"{before} -> {after}, {n} decoded")
 
     def t_reboot(self):
         d = self.d
