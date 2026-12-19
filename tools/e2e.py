@@ -301,6 +301,61 @@ class Run:
         else:
             check("30 s slideshow: only a daily non-wakeup alarm", a == [(False, 86_400_000)], str(a))
 
+    def tablet(self):
+        """Tablets (smallest width 600 dp or more) turn their home screen."""
+        w, h = self.d.screen_size()
+        m = re.search(r"(\d+)", self.d.sh("wm density").strip().splitlines()[-1])
+        return min(w, h) * 160 / int(m.group(1)) >= 600
+
+    def square_zoom(self):
+        """How big the white square in the middle of the photo shows, against its size when the
+        photo is cropped to fill the widget: 1.0 is right, much more is a photo cropped for the
+        other orientation and blown up."""
+        from PIL import Image
+        b = self.d.widget_bounds()
+        if not b:
+            return None
+        x1, y1, x2, y2 = b
+        p = self.screenshot("square")
+        im = Image.open(p).convert("RGB").crop((x1, y1, x2, y2))
+        w, h = im.size
+        # Ignore the frame and the rounded corners near the edges.
+        mx, my = w // 10, h // 10
+        xs, ys = [], []
+        px = im.load()
+        for y in range(my, h - my, 2):
+            for x in range(mx, w - mx, 2):
+                r, g, bl = px[x, y]
+                if r > 225 and g > 225 and bl > 225:
+                    xs.append(x); ys.append(y)
+        if not xs:
+            return None
+        side = max(max(xs) - min(xs), max(ys) - min(ys))
+        expected = 400 * max(w / 4000, h / 3000)  # 400 px square in a 4000x3000 photo, cover crop
+        return side / expected
+
+    def t_rotation(self):
+        """Tablets: the photo stays well framed when the home screen turns, with no new photos."""
+        d = self.d
+        if not self.tablet():
+            print("  (not a tablet: rotation skipped)")
+            return
+        try:
+            for rot, name in ((0, "natural"), (1, "turned"), (0, "natural again")):
+                d.sh(f"wm user-rotation lock {rot}")
+                time.sleep(3)
+                d.clear_log()
+                # The launcher takes a moment to lay out the turned home screen.
+                end = time.time() + 20
+                while not self.go_home() and time.time() < end:
+                    time.sleep(2)
+                time.sleep(4)
+                z = self.square_zoom()
+                check(f"tablet {name}: photo cropped for this orientation", z is not None and 0.75 <= z <= 1.33,
+                      f"zoom {z:.2f}" if z else "square not found")
+        finally:
+            d.sh("wm user-rotation free")
+
     def t_consumption(self):
         d, w = self.d, self.wait
         d.clear_log()
@@ -430,14 +485,18 @@ def main():
     ap.add_argument("--fast", action="store_true", help="shorter waits")
     ap.add_argument("--no-reboot", action="store_true", help="skip the reboot test")
     ap.add_argument("--out", default=None, help="folder for screenshots")
+    ap.add_argument("--steps", default=None, help="only these steps, comma separated (e.g. add_and_configure,rotation)")
     a = ap.parse_args()
     wd = a.out or tempfile.mkdtemp(prefix="dfx-e2e-")
     os.makedirs(wd, exist_ok=True)
     r = Run(Device(a.serial), a.apk, a.fast, wd)
-    steps = [r.t_add_and_configure, r.t_consumption, r.t_tap, r.t_hourly_folder]
+    steps = [r.t_add_and_configure, r.t_rotation, r.t_consumption, r.t_tap, r.t_hourly_folder]
     if not a.no_reboot:
         steps.append(r.t_reboot)
     steps.append(r.t_battery)
+    if a.steps:
+        wanted = {"t_" + x.strip() for x in a.steps.split(",")}
+        steps = [x for x in steps if x.__name__ in wanted]
     r.setup(make_photos(wd))
     for s in steps:
         try:

@@ -1,0 +1,1 @@
+Arregla las fotos que a veces salían con muchísimo zoom hasta que pulsabas el widget. Pasaba cuando el widget preparaba sus fotos con otra app en horizontal, o al girar el escritorio de una tableta. En tabletas, ahora la foto queda bien encuadrada en las dos orientaciones (en Android 15 y posteriores, con el encuadre centrado).

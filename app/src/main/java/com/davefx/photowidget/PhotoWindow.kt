@@ -22,7 +22,7 @@ object PhotoWindow {
     val enabled get() = Build.VERSION.SDK_INT >= 35
 
     /** Maximum memory per photo: the launcher's cache is limited. */
-    private const val MAX_PHOTO_BYTES = 2_000_000
+    const val MAX_PHOTO_BYTES = 2_000_000
 
     /** Fraction of the system limit we use, leaving some headroom. */
     private const val BUDGET_FRACTION = 0.8
@@ -30,9 +30,9 @@ object PhotoWindow {
     const val MIN_SIZE = 2
     const val MAX_SIZE = 12
 
-    /** Size in pixels of each photo in the adapter. */
-    fun photoSize(ctx: Context, id: Int): Pair<Int, Int> {
-        var (w, h) = Renderer.targetSize(ctx, id)
+    /** Size in pixels of each photo in the adapter, for the home screen in portrait or landscape. */
+    fun photoSize(ctx: Context, id: Int, portrait: Boolean = Renderer.homePortrait(ctx)): Pair<Int, Int> {
+        var (w, h) = Renderer.targetSize(ctx, id, portrait)
         val maxPixels = MAX_PHOTO_BYTES / 4
         if (w * h > maxPixels) {
             val f = sqrt(maxPixels.toDouble() / (w * h))
@@ -56,8 +56,10 @@ object PhotoWindow {
         val dm = ctx.resources.displayMetrics
         // AppWidgetServiceImpl: 1.5 × screen width × screen height × 4 bytes.
         val systemCap = 6L * dm.widthPixels * dm.heightPixels
-        val (w, h) = photoSize(ctx, id)
-        val perPhoto = 4L * w * h
+        val cfg = Store.load(ctx, id)
+        // A photo for both orientations covers more than either one: counted at its cap.
+        val perPhoto = if (Renderer.anyOrientation(ctx, cfg)) MAX_PHOTO_BYTES.toLong()
+        else photoSize(ctx, id).let { (w, h) -> 4L * w * h }
         return ((systemCap * BUDGET_FRACTION) / perPhoto).toInt().coerceIn(MIN_SIZE, MAX_SIZE)
     }
 }

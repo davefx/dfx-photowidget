@@ -119,8 +119,11 @@ class Device:
         raise LookupError(f"not found while scrolling: {pattern}")
 
     def screen_size(self):
+        """Screen size as it is now: "wm size" gives the natural one, a turned screen swaps it."""
         m = re.search(r"(\d+)x(\d+)", self.sh("wm size"))
-        return int(m.group(1)), int(m.group(2))
+        w, h = int(m.group(1)), int(m.group(2))
+        rot = re.search(r"mCurrentRotation=ROTATION_(\d+)", self.sh("dumpsys window displays"))
+        return (h, w) if rot and rot.group(1) in ("90", "270") else (w, h)
 
     def foreground_pkg(self):
         nodes = self.dump()

@@ -125,4 +125,30 @@ class SlideshowFactoryTest {
         assertEquals(1, f.count)
         assertEquals(emptyList<TestUtil.Alarm>(), TestUtil.pendingAlarms())
     }
+
+    /**
+     * The system may prepare a widget's photos from two threads at once (seen on an Android 16
+     * tablet). Each one rebuilt the stale index with its own shuffle, writing the file at the same
+     * time, and they could end up with the photos in a different order.
+     */
+    @Test fun adaptersPreparedAtOnceShareOneIndex() {
+        repeat(5) {
+            Store.saveState(ctx, ID, Store.loadState(ctx, ID).copy(indexTime = 0L))
+            val a = SlideshowService.Factory(ctx, ID)
+            val b = SlideshowService.Factory(ctx, ID)
+            val before = FakePhotoProvider.queries.get()
+            val start = java.util.concurrent.CountDownLatch(1)
+            val threads = listOf(a, b).map { f -> Thread { start.await(); f.onDataSetChanged() }.also { it.start() } }
+            start.countDown()
+            threads.forEach { it.join() }
+            val scans = FakePhotoProvider.queries.get() - before
+            val one = Store.loadState(ctx, ID).copy(indexTime = 0L)
+            Store.saveState(ctx, ID, one)
+            val c = SlideshowService.Factory(ctx, ID).also { it.onDataSetChanged() }
+            val scansForOne = FakePhotoProvider.queries.get() - before - scans
+            assertEquals("folders scanned more than once", scansForOne, scans)
+            assertEquals(a.uris, b.uris)
+            a.onDestroy(); b.onDestroy(); c.onDestroy()
+        }
+    }
 }

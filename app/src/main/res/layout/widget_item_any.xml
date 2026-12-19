@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Android 15+ tablets, cropped and centred (see Renderer.anyOrientation): the photo serves both
+  orientations and the ImageView crops it, centred, to the widget's real size as it draws. Corners
+  and frame can't go in the photo, then: the item draws them. The outer frame has the frame color
+  as background and is clipped to a rounded outline; the photo sits inside with a margin as thick
+  as the frame and its own rounded outline (radius, margins and color set by SlideshowService).
+  The photo has the tap handler, like in widget_item.xml.
+-->
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/item_frame"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:clipToOutline="true">
+
+    <ImageView
+        android:id="@+id/item_photo"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:clipToOutline="true"
+        android:scaleType="centerCrop"
+        android:contentDescription="@string/photo_description" />
+</FrameLayout>

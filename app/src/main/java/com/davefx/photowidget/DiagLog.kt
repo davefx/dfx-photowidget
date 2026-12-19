@@ -72,10 +72,11 @@ object DiagLog {
             appendLine("Photos picked: ${c.photos.size}, without permission: $missing")
             appendLine("State: ${Store.loadState(ctx, id)}")
             appendLine("Index file: ${PhotoIndex.readAll(ctx, id).size} lines")
-            if (PhotoWindow.enabled) {
-                val (w, h) = PhotoWindow.photoSize(ctx, id)
-                appendLine("Window: ${PhotoWindow.size(ctx, id)} photos of ${w}x$h px (${mb(4L * w * h)} each)")
+            val sizes = Renderer.orientations(ctx, c).joinToString(" + ") { p ->
+                PhotoWindow.photoSize(ctx, id, p).let { (w, h) -> "${w}x$h px ${if (p) "portrait" else "landscape"}" }
             }
+            appendLine("Photo: " + if (Renderer.anyOrientation(ctx, c)) "one for both orientations, cropped by the widget" else sizes)
+            if (PhotoWindow.enabled) appendLine("Window: ${PhotoWindow.size(ctx, id)} photos")
             appendLine()
         }
 

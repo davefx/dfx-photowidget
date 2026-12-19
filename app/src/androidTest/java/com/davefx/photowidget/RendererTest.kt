@@ -1,14 +1,20 @@
 package com.davefx.photowidget
 
 import android.graphics.Bitmap
+import android.appwidget.AppWidgetManager
 import android.graphics.Color
+import android.os.Bundle
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.davefx.photowidget.TestUtil.ID
 import com.davefx.photowidget.TestUtil.ctx
 import com.davefx.photowidget.TestUtil.photo
+import com.davefx.photowidget.TestUtil.shell
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertSame
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeFalse
+import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import kotlin.math.roundToInt
@@ -99,5 +105,51 @@ class RendererTest {
     @Test fun targetSizeIsCapped() {
         val (w, h) = Renderer.targetSize(ctx, ID) // widget not placed: default size
         assertTrue(w in 1..1080 && h in 1..1080)
+    }
+
+    private val options = Bundle().apply {
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 150)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH, 300)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 100)
+        putInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 250)
+    }
+
+    @Test fun sizeFollowsTheHomeScreenOrientation() {
+        assertEquals(300 to 500, Renderer.targetSize(options, 2f, portrait = true))
+        assertEquals(600 to 200, Renderer.targetSize(options, 2f, portrait = false))
+    }
+
+    /** Puts Settings in front, turned sideways, and returns once this process sees it. */
+    private fun <T> withALandscapeAppInFront(block: () -> T): T {
+        shell("input keyevent KEYCODE_WAKEUP"); shell("wm dismiss-keyguard")
+        shell("am start -W -a android.settings.SETTINGS")
+        shell("wm user-rotation lock 1")
+        try {
+            val dm = ctx.resources.displayMetrics
+            val until = System.currentTimeMillis() + 10_000
+            while (dm.widthPixels < dm.heightPixels && System.currentTimeMillis() < until) Thread.sleep(200)
+            assumeTrue("the screen didn't turn", dm.widthPixels > dm.heightPixels)
+            return block()
+        } finally {
+            shell("wm user-rotation free")
+            shell("input keyevent KEYCODE_HOME")
+        }
+    }
+
+    /**
+     * Android 15+ prepares the photos when an alarm fires, whatever app is in front. A video
+     * watched sideways made them landscape: cropped to a thin strip, then hugely zoomed in on the
+     * portrait home screen of a phone.
+     */
+    @Test fun aLandscapeAppDoesNotTurnThePhotosOnAPhoneOnAndroid15() {
+        assumeTrue(PhotoWindow.enabled)
+        assumeTrue(ctx.resources.configuration.smallestScreenWidthDp < 600)
+        withALandscapeAppInFront { assertTrue(Renderer.homePortrait(ctx)) }
+    }
+
+    /** Up to Android 14 the launcher asks for each photo as it draws it: its orientation is the current one. */
+    @Test fun upToAndroid14TheCurrentOrientationIsTheHomeScreens() {
+        assumeFalse(PhotoWindow.enabled)
+        withALandscapeAppInFront { assertFalse(Renderer.homePortrait(ctx)) }
     }
 }

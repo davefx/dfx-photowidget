@@ -1,0 +1,1 @@
+Fixes photos that sometimes showed hugely zoomed in until you tapped the widget. It happened when the widget prepared its photos while another app was in landscape, or when a tablet's home screen turned. On tablets the photo now stays well framed in both orientations (on Android 15 and later, with centred framing).
